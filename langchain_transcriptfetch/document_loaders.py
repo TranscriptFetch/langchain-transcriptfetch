@@ -66,7 +66,7 @@ class TranscriptFetchLoader(BaseLoader):
 
     Billing: a transcript or a listing page costs 1 credit, audio
     transcription 1 credit per started 5 minutes, and failed requests are
-    free. Every account gets 50 free credits a month.
+    free. Every new account gets 50 free credits.
     """
 
     def __init__(

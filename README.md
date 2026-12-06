@@ -68,7 +68,11 @@ Listings are capped at `max_videos` (default 25).
 
 ## Billing
 
-A transcript or a listing page costs 1 credit, audio transcription 1 credit per started 5 minutes of audio, and failed requests are free. Every account gets 50 free credits a month, no card needed. See [pricing](https://transcriptfetch.com/pricing?utm_source=github&utm_medium=integration&utm_campaign=langchain-transcriptfetch).
+A transcript or a listing page costs 1 credit, audio transcription 1 credit per started 5 minutes of audio, and failed requests are free. Every new account gets 50 free credits, no card needed. See [pricing](https://transcriptfetch.com/pricing?utm_source=github&utm_medium=integration&utm_campaign=langchain-transcriptfetch).
+
+## More
+
+The API behind the loader: [YouTube transcript API](https://transcriptfetch.com/youtube-transcript-api?utm_source=github&utm_medium=integration&utm_campaign=langchain-transcriptfetch), [TikTok transcript API](https://transcriptfetch.com/tiktok-transcript-api?utm_source=github&utm_medium=integration&utm_campaign=langchain-transcriptfetch) and [Instagram transcript API](https://transcriptfetch.com/instagram-transcript-api?utm_source=github&utm_medium=integration&utm_campaign=langchain-transcriptfetch).
 
 ## License
 
