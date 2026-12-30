@@ -44,6 +44,36 @@ for h in hits:
     print(h.metadata["source"], h.page_content[:80])
 ```
 
+## Languages, tabs and filters
+
+```python
+TranscriptFetchLoader("https://youtu.be/aircAruvnKk", language="es")
+TranscriptFetchLoader(channel="@3blue1brown", tab="shorts", sort="popular")
+TranscriptFetchLoader(search="linear algebra", upload_date="year", duration="medium", captions=True)
+```
+
+- `language` is a caption language code such as `"es"`, or `"original"` for the spoken one. YouTube and TikTok only, so keep Instagram and file URLs out of a load that sets it. A video without that language is skipped and costs nothing.
+- For a channel: `tab` (`"videos"`, `"shorts"`, `"live"`) and `sort` (`"newest"`, `"popular"`, `"oldest"`) are YouTube only.
+- `since_video_id` loads only the channel's videos newer than that one, so a later run picks up new uploads. It needs newest-first order.
+- For a YouTube search: `sort` (`"relevance"`, `"views"`), `upload_date`, `duration` and `captions=True`.
+
+## Large channels: channel jobs (beta)
+
+```python
+docs = TranscriptFetchLoader(
+    channel="@3blue1brown", max_videos=500, chunks=True,
+    use_channel_job=True, job_timeout=7200,
+).load()
+```
+
+With `use_channel_job=True` the API lists and fetches the channel as one [channel job](https://transcriptfetch.com/docs/channel-jobs?utm_source=github&utm_medium=integration&utm_campaign=langchain-transcriptfetch). The loader waits for it to end, then yields every result, so no Documents arrive before then. It is off by default.
+
+- `max_videos` still caps the load (default 25). A job takes up to 1,000 videos on Free, Basic and Pro (one job at a time), and 25,000 on Mega and Scale (two).
+- It costs what the default way costs: 1 credit per listing page and per transcript, and audio transcription by length in `mode="auto"`.
+- `job_timeout` is in seconds (default 3600). A job still running then is cancelled, and what it had fetched is loaded. With `continue_on_failure=False` it raises instead. A job that fails is handled the same way, and one that fetched nothing always raises.
+- With `wait_for_audio=False` the job reads captions only.
+- Each Document's `video_id` is the bare video ID.
+
 ## Sources
 
 Pass exactly one:
@@ -64,7 +94,7 @@ Listings are capped at `max_videos` (default 25).
 - `continue_on_failure=True` (default) logs and skips a video that fails instead of raising.
 - `api_key` and `base_url` override the environment.
 
-`lazy_load()` streams Documents as they arrive. Transcripts are fetched 50 at a time.
+`lazy_load()` streams Documents as they arrive, and `alazy_load()` / `aload()` work too. Transcripts are fetched 50 at a time.
 
 ## Billing
 
