@@ -51,11 +51,13 @@ def test_channel_job_waits_then_reads_every_page() -> None:
         _job(results=[_result("c"), _result("d", "pending")]),
     ])
     docs = _loader(channel="@x", use_channel_job=True, max_videos=500, language="es").load()
-    assert [d.id for d in docs] == ["a", "c"]
+    assert [d.id for d in docs] == [
+        "https://www.youtube.com/watch?v=a", "https://www.youtube.com/watch?v=c",
+    ]
     assert docs[0].metadata["platform"] == "youtube"
     assert json.loads(start.calls.last.request.content) == {
         "channel": "@x", "max_videos": 500,
-        "transcripts": {"mode": "auto", "language": "es"},
+        "transcripts": {"mode": "auto", "timestamps": False, "language": "es"},
     }
     assert reads.calls.last.request.url.params["cursor"] == "25"
 
@@ -65,16 +67,18 @@ def test_channel_job_without_waiting_for_audio_reads_captions_only() -> None:
     start = respx.post(JOBS).mock(return_value=_ok({"id": "cjob_1"}, 202))
     respx.get(f"{JOBS}/cjob_1").mock(return_value=_job(results=[_result("a")]))
     _loader(channel="@x", use_channel_job=True, wait_for_audio=False).load()
-    assert json.loads(start.calls.last.request.content)["transcripts"] == {"mode": "captions"}
+    assert json.loads(start.calls.last.request.content)["transcripts"] == {
+        "mode": "captions", "timestamps": False,
+    }
 
 
 @respx.mock
 def test_channel_job_timeout_cancels_and_loads_what_it_has() -> None:
     respx.post(JOBS).mock(return_value=_ok({"id": "cjob_1"}, 202))
     respx.get(f"{JOBS}/cjob_1").mock(return_value=_job("running", [_result("a")]))
-    cancel = respx.delete(f"{JOBS}/cjob_1").mock(return_value=_ok({"status": "cancelled"}))
+    cancel = respx.delete(f"{JOBS}/cjob_1").mock(return_value=_ok({"id": "cjob_1", "status": "cancelled"}))
     loader = _loader(channel="@x", use_channel_job=True, job_timeout=0)
-    assert [d.id for d in loader.load()] == ["a"]
+    assert [d.page_content for d in loader.load()] == ["text of a"]
     assert cancel.call_count == 1
     loader.options.continue_on_failure = False
     with pytest.raises(TranscriptFetchError, match="cjob_1"):
@@ -88,7 +92,8 @@ def test_failed_channel_job_keeps_results_and_raises_when_empty() -> None:
     respx.get(f"{JOBS}/cjob_1").mock(
         return_value=_job("failed", [_result("a")], error=error)
     )
-    assert [d.id for d in _loader(channel="@x", use_channel_job=True).load()] == ["a"]
+    docs = _loader(channel="@x", use_channel_job=True).load()
+    assert [d.page_content for d in docs] == ["text of a"]
     respx.get(f"{JOBS}/cjob_1").mock(return_value=_job("failed", error=error))
     with pytest.raises(TranscriptFetchError, match="insufficient_credits"):
         _loader(channel="@x", use_channel_job=True).load()
@@ -123,6 +128,8 @@ def test_async_loading() -> None:
     {"videos": "a", "sort": "newest"},
     {"playlist": "p", "since_video_id": "z"},
     {"search": "q", "use_channel_job": True},
+    {"playlist": "p", "query": "q"},
+    {"channel": "@x", "query": "q", "use_channel_job": True},
     {"channel": "@x", "tab": "playlists"},
     {"channel": "@x", "captions": True},
     {"search": "q", "search_platform": "instagram", "language": "en"},
@@ -130,3 +137,13 @@ def test_async_loading() -> None:
 def test_options_that_do_not_fit_the_source(kw: dict) -> None:
     with pytest.raises(ValueError):
         _loader(**kw)
+
+
+@respx.mock
+def test_timeout_with_nothing_finished_loads_nothing() -> None:
+    respx.post(JOBS).mock(return_value=_ok({"id": "cjob_1"}, 202))
+    respx.get(f"{JOBS}/cjob_1").mock(return_value=_job("running"))
+    respx.delete(f"{JOBS}/cjob_1").mock(
+        return_value=_ok({"id": "cjob_1", "status": "cancelled"})
+    )
+    assert _loader(channel="@x", use_channel_job=True, job_timeout=0).load() == []

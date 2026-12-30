@@ -5,12 +5,13 @@ unchanged: it turns "these videos / this channel / this playlist / this
 search" into a stream of :class:`Record` (one per video, or one per chunk),
 and the framework wrapper only maps a record onto its own ``Document`` type.
 
-Transcripts are fetched with the batch endpoint, 50 at a time, or, for a channel
-with ``use_channel_job``, by one channel job that does the listing and fetching on
-the API's side. Videos without
+Transcripts are fetched with the batch endpoint, 50 at a time. Videos without
 captions are transcribed from their audio when ``mode`` allows it; the API
 answers those with a job, which is polled here until it finishes, so the
 caller always gets text or a logged skip, never a half-done item.
+
+With ``use_channel_job`` a channel is loaded as one channel job (beta) instead:
+start it, wait for it to end, then read every result.
 """
 
 from __future__ import annotations
@@ -21,11 +22,9 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
 from typing import Any, Literal
-from urllib.parse import quote, urlencode
 
 from transcriptfetch import TranscriptFetch
 from transcriptfetch.errors import APIConnectionError, APIError, TranscriptFetchError
-from transcriptfetch.models import BatchResponse, BatchResult, VideoList
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +32,6 @@ Mode = Literal["auto", "captions"]
 BATCH_SIZE = 50
 PAGE_SIZE = 50
 CHANNEL_TABS = ("videos", "shorts", "live")
-_LIST_PATH = "/api/v2/transcripts/{}"
-_BATCH_PATH = "/api/v2/transcripts/batch"
-_CHANNEL_JOBS_PATH = "/api/v2/jobs/channel"
-_JOB_ENDED = ("completed", "failed", "cancelled")
 
 
 @dataclass
@@ -68,9 +63,10 @@ class FetchOptions:
     tab: str | None = None
     sort: str | None = None
     since_video_id: str | None = None
-    upload_date: str | None = None
+    query: str | None = None
+    captions: bool | None = None
     duration: str | None = None
-    captions: bool = False
+    upload_date: str | None = None
     use_channel_job: bool = False
     job_timeout: float = 3600.0
 
@@ -95,73 +91,61 @@ def validate(opts: FetchOptions) -> None:
         raise ValueError("chunk_tokens must be between 100 and 2000.")
     if opts.chunks and not 0 <= opts.chunk_overlap < min(opts.chunk_tokens, 201):
         raise ValueError("chunk_overlap must be 0 to 200 and smaller than chunk_tokens.")
-    if not opts.channel and (opts.tab or opts.since_video_id or opts.use_channel_job):
-        raise ValueError("tab, since_video_id and use_channel_job work with channel only.")
-    if opts.tab and opts.tab not in CHANNEL_TABS:
+    # An option that the chosen source cannot use would be silently ignored.
+    if not opts.channel:
+        for name in ("tab", "since_video_id", "query"):
+            if getattr(opts, name) is not None:
+                raise ValueError(f"{name} only applies to channel.")
+        if opts.use_channel_job:
+            raise ValueError("use_channel_job only applies to channel.")
+    if not opts.search:
+        for name in ("captions", "duration", "upload_date"):
+            if getattr(opts, name) is not None:
+                raise ValueError(f"{name} only applies to search.")
+    if opts.sort is not None and not (opts.channel or opts.search):
+        raise ValueError("sort only applies to channel and search.")
+    if opts.tab is not None and opts.tab not in CHANNEL_TABS:
         raise ValueError('tab must be "videos", "shorts" or "live".')
-    if opts.sort and not (opts.channel or opts.search):
-        raise ValueError("sort works with channel or search only.")
-    if not opts.search and (opts.upload_date or opts.duration or opts.captions):
-        raise ValueError("upload_date, duration and captions work with search only.")
+    if opts.use_channel_job and opts.query is not None:
+        raise ValueError("A channel job cannot take query.")
     if opts.language and opts.search and opts.search_platform == "instagram":
         raise ValueError("language works with YouTube and TikTok only.")
-
-
-def _list_rows(client: TranscriptFetch, opts: FetchOptions) -> Iterator[Any]:
-    """Every row of the channel, playlist or search, page by page.
-
-    Sent through the SDK's transport rather than its ``channel`` and ``search``
-    methods, which do not take the listing options.
-    """
-    if opts.channel:
-        kind = "channel"
-        body: dict[str, Any] = {"channel": opts.channel}
-        extra = {"tab": opts.tab, "sort": opts.sort, "since_video_id": opts.since_video_id}
-    elif opts.playlist:
-        kind, body, extra = "playlist", {"playlist": opts.playlist}, {}
-    else:
-        kind = "search"
-        body = {"query": opts.search}
-        extra = {
-            "platform": opts.search_platform,
-            "upload_date": opts.upload_date,
-            "duration": opts.duration,
-            "sort": opts.sort,
-            "captions": opts.captions or None,
-        }
-    body.update({k: v for k, v in extra.items() if v is not None})
-    body["limit"] = min(PAGE_SIZE, opts.max_videos)
-    while True:
-        env = client._request("POST", _LIST_PATH.format(kind), body=body, idempotent=True)
-        page = VideoList.model_validate(env.get("data") or {})
-        yield from page.videos
-        if not page.next_cursor:
-            return
-        body = {**body, "cursor": page.next_cursor}
 
 
 def _targets(client: TranscriptFetch, opts: FetchOptions) -> list[str]:
     """The video URLs (or IDs) to fetch, capped at max_videos for listings."""
     if opts.videos:
         return list(opts.videos)
-    rows = _list_rows(client, opts)
+    tr = client.transcripts
+    page = min(PAGE_SIZE, opts.max_videos)
+    if opts.channel:
+        rows = tr.iter_channel(
+            opts.channel,
+            limit=page,
+            tab=opts.tab,
+            sort=opts.sort,
+            query=opts.query,
+            since_video_id=opts.since_video_id,
+        )
+    elif opts.playlist:
+        rows = tr.iter_playlist(opts.playlist, limit=page)
+    else:
+        rows = tr.iter_search(
+            opts.search or "",
+            platform=opts.search_platform,
+            limit=page,
+            upload_date=opts.upload_date,
+            duration=opts.duration,
+            sort=opts.sort,
+            captions=opts.captions,
+        )
     return [row.url or row.video_id for row in islice(rows, opts.max_videos)]
 
 
-def _chunk_sizes(opts: FetchOptions) -> dict[str, int] | None:
+def _chunk_sizes(opts: FetchOptions) -> Any:
     if not opts.chunks:
         return None
     return {"max_tokens": opts.chunk_tokens, "overlap_tokens": opts.chunk_overlap}
-
-
-def _batch(client: TranscriptFetch, opts: FetchOptions, videos: list[str]) -> BatchResponse:
-    body: dict[str, Any] = {"video_ids": videos, "mode": opts.mode}
-    if opts.language:
-        body["language"] = opts.language
-    if opts.chunks:
-        body["chunks"] = _chunk_sizes(opts)
-    env = client._request("POST", _BATCH_PATH, body=body, idempotent=True)
-    return BatchResponse.model_validate(env.get("data") or {})
 
 
 def _platform(url: str) -> str | None:
@@ -230,50 +214,47 @@ def _await_job(client: TranscriptFetch, opts: FetchOptions, video: str, job_id: 
 
 def _start_channel_job(client: TranscriptFetch, opts: FetchOptions) -> str:
     # Without waiting for audio, a captionless video is skipped, so do not pay for it.
-    transcripts: dict[str, Any] = {"mode": opts.mode if opts.wait_for_audio else "captions"}
+    transcripts: dict[str, Any] = {
+        "mode": opts.mode if opts.wait_for_audio else "captions",
+        "timestamps": False,  # Documents hold text; chunks keep their times.
+    }
     if opts.language:
         transcripts["language"] = opts.language
     if opts.chunks:
         transcripts["chunks"] = _chunk_sizes(opts)
-    body: dict[str, Any] = {
-        "channel": opts.channel,
-        "max_videos": opts.max_videos,
-        "transcripts": transcripts,
-    }
-    extra = {"tab": opts.tab, "sort": opts.sort, "since_video_id": opts.since_video_id}
-    body.update({k: v for k, v in extra.items() if v is not None})
-    env = client._request("POST", _CHANNEL_JOBS_PATH, body=body, idempotent=True)
-    return env["data"]["id"]
-
-
-def _job_page(client: TranscriptFetch, job_id: str, **query: Any) -> dict[str, Any]:
-    path = f"{_CHANNEL_JOBS_PATH}/{quote(job_id, safe='')}?{urlencode(query)}"
-    return client._request("GET", path)["data"]
+    job = client.channel_jobs.create(
+        opts.channel or "",
+        tab=opts.tab,
+        sort=opts.sort,
+        since_video_id=opts.since_video_id,
+        max_videos=opts.max_videos,
+        transcripts=transcripts,
+    )
+    return job.id
 
 
 def _cancel_channel_job(client: TranscriptFetch, job_id: str) -> None:
     try:
-        client._request("DELETE", f"{_CHANNEL_JOBS_PATH}/{quote(job_id, safe='')}")
+        client.channel_jobs.cancel(job_id)
     except TranscriptFetchError as e:
         logger.warning("TranscriptFetch: could not cancel channel job %s (%s)", job_id, e)
 
 
-def _await_channel_job(
-    client: TranscriptFetch, opts: FetchOptions, job_id: str
-) -> dict[str, Any] | None:
-    """Poll until the job ends. None if it is still running after ``job_timeout``."""
+def _await_channel_job(client: TranscriptFetch, opts: FetchOptions, job_id: str) -> Any:
+    """The job once it ends, or None if it is still running after ``job_timeout``."""
     deadline = time.monotonic() + opts.job_timeout
     while True:
         try:
-            job = _job_page(client, job_id, limit=1)
+            return client.channel_jobs.wait(
+                job_id,
+                timeout=max(0.0, deadline - time.monotonic()),
+                poll_interval=opts.poll_interval,
+            )
         except (APIConnectionError, APIError) as e:
-            # A passing failure to read the job says nothing about the job.
-            transient = not isinstance(e, APIError) or e.status == 429 or e.status >= 500
-            if not transient or time.monotonic() >= deadline:
+            # A passing failure to read the job says nothing about the job. The
+            # SDK also raises a timeout error when the time to wait is up.
+            if isinstance(e, APIError) and e.status != 429 and e.status < 500:
                 raise
-        else:
-            if job["status"] in _JOB_ENDED:
-                return job
             if time.monotonic() >= deadline:
                 return None
         time.sleep(opts.poll_interval)
@@ -288,41 +269,39 @@ def _channel_job_records(client: TranscriptFetch, opts: FetchOptions) -> Iterato
         _cancel_channel_job(client, job_id)
         raise
 
-    problem = None
+    # Why the job did not complete, if it did not.
+    why = None
     if job is None:
         _cancel_channel_job(client, job_id)
-        problem = f"still running after {opts.job_timeout:.0f}s, so it was cancelled"
-    elif job["status"] != "completed":
-        err = job.get("error") or {}
-        problem = f"{job['status']} {err.get('code', '')} {err.get('message', '')}".strip()
-    if problem:
-        problem = f"channel job {job_id}: {problem}"
+        why = f"still running after {opts.job_timeout:.0f}s, cancelled"
+    elif job.status != "completed":
+        err = job.error
+        why = f"{err.code}: {err.message}" if err else job.status
+    if why:
         if not opts.continue_on_failure:
-            raise TranscriptFetchError(problem)
-        logger.warning("TranscriptFetch: %s; loading what it fetched", problem)
+            raise TranscriptFetchError(f"channel job {job_id}: {why}")
+        logger.warning(
+            "TranscriptFetch: channel job %s is incomplete (%s); loading what it finished",
+            job_id,
+            why,
+        )
 
     loaded = False
-    query: dict[str, Any] = {"limit": PAGE_SIZE}
-    while True:
-        page = _job_page(client, job_id, **query)
-        for raw in page.get("results") or []:
-            # "pending" and "processing" are left over from a job that stopped early.
-            if raw.get("outcome") == "ok":
-                result = BatchResult.model_validate({**raw, "platform": page.get("platform")})
-                for record in _records(result, result.url or result.video_id, opts.chunks):
-                    loaded = True
-                    yield record
-            elif raw.get("outcome") == "error":
-                result = BatchResult.model_validate(raw)
-                err = result.error
-                why = f"{err.code}: {err.message}" if err else "no transcript"
-                _fail(opts, result.url or result.video_id, why)
-        if not page.get("next_cursor"):
-            break
-        query["cursor"] = page["next_cursor"]
-    # A job that got nothing is an error, as a channel that cannot be listed is.
-    if problem and not loaded:
-        raise TranscriptFetchError(problem)
+    for row in client.channel_jobs.results(job_id, limit=PAGE_SIZE):
+        # Name the video as the default path does: by the URL the listing gave,
+        # which is what that path sends to batch and gets back as video_id.
+        video = row.url or row.video_id
+        if row.outcome == "ok" and not row.expired:
+            for record in _records(row.model_copy(update={"video_id": video}), video, opts.chunks):
+                loaded = True
+                yield record
+        elif row.outcome in ("ok", "error"):
+            err = row.error
+            _fail(opts, video, f"{err.code}: {err.message}" if err else "no transcript")
+        # "pending" and "processing" are left over from a job that stopped early.
+    # A job that failed with nothing to show raises, as a failed channel listing does.
+    if job is not None and why and not loaded:
+        raise TranscriptFetchError(f"channel job {job_id}: {why}")
 
 
 def iter_records(client: TranscriptFetch, opts: FetchOptions) -> Iterator[Record]:
@@ -335,7 +314,9 @@ def iter_records(client: TranscriptFetch, opts: FetchOptions) -> Iterator[Record
     for start in range(0, len(targets), BATCH_SIZE):
         group = targets[start : start + BATCH_SIZE]
         try:
-            resp = _batch(client, opts, group)
+            resp = client.transcripts.batch(
+                group, mode=opts.mode, language=opts.language, chunks=_chunk_sizes(opts)
+            )
         except TranscriptFetchError as e:
             if not opts.continue_on_failure:
                 raise

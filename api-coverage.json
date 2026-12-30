@@ -1,7 +1,7 @@
 {
   "covers": {
     "POST /api/v2/transcripts/batch": ["video_ids", "mode", "language", "chunks"],
-    "POST /api/v2/transcripts/channel": ["channel", "tab", "sort", "since_video_id", "limit", "cursor"],
+    "POST /api/v2/transcripts/channel": ["channel", "tab", "sort", "query", "since_video_id", "limit", "cursor"],
     "POST /api/v2/transcripts/playlist": ["playlist", "limit", "cursor"],
     "POST /api/v2/transcripts/search": ["query", "platform", "upload_date", "duration", "sort", "captions", "limit", "cursor"],
     "GET /api/v2/transcripts/jobs/{jobId}": [],
@@ -12,7 +12,6 @@
   "leaves_out": {
     "POST /api/v2/transcripts/video": "videos are fetched with batch, one or many",
     "POST /api/v2/transcripts/batch markdown": "Documents carry plain text",
-    "POST /api/v2/transcripts/channel query": "searching inside a channel is not a loader source",
     "POST /api/v2/transcripts/search type": "channel and playlist results are not Documents",
     "POST /api/v2/transcripts/search transcripts": "transcripts are fetched with batch, up to max_videos",
     "POST /api/v2/jobs/channel platform": "read from the channel",

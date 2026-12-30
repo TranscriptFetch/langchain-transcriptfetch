@@ -74,10 +74,12 @@ class TranscriptFetchLoader(BaseLoader):
         duration: With ``search`` (YouTube): ``"short"`` (under 4 minutes),
             ``"medium"`` (4 to 20) or ``"long"`` (over 20).
         captions: With ``search`` (YouTube): only videos that have captions.
+        query: With ``channel`` (YouTube): only the channel's videos that match.
+            Leave ``tab`` and ``sort`` unset.
         use_channel_job: With ``channel``: fetch it as one channel job (beta),
             for large channels. Documents arrive after the job ends.
         job_timeout: Seconds to wait for the channel job. A job still running
-            then is cancelled and what it fetched is loaded.
+            then is cancelled and what it finished is loaded.
         api_key: TranscriptFetch API key; defaults to ``TRANSCRIPTFETCH_API_KEY``.
         base_url: API base URL override.
 
@@ -110,7 +112,8 @@ class TranscriptFetchLoader(BaseLoader):
         since_video_id: str | None = None,
         upload_date: Literal["hour", "today", "week", "month", "year"] | None = None,
         duration: Literal["short", "medium", "long"] | None = None,
-        captions: bool = False,
+        captions: bool | None = None,
+        query: str | None = None,
         use_channel_job: bool = False,
         job_timeout: float = 3600.0,
     ) -> None:
@@ -135,6 +138,7 @@ class TranscriptFetchLoader(BaseLoader):
             upload_date=upload_date,
             duration=duration,
             captions=captions,
+            query=query,
             use_channel_job=use_channel_job,
             job_timeout=job_timeout,
         )

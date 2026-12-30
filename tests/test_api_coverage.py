@@ -32,11 +32,11 @@ def _api(request: httpx.Request) -> httpx.Response:
     if request.method == "POST":
         return httpx.Response(202, json={"ok": True, "data": {"id": "cjob_1"}})
     if request.method == "DELETE":
-        return _ok({"status": "cancelled"})
+        return _ok({"id": "cjob_1", "status": "cancelled"})
     if request.url.params.get("limit") == "1":
-        return _ok({"status": "running"})
+        return _ok({"id": "cjob_1", "status": "running"})
     last = "cursor" in request.url.params
-    return _ok({"results": [{"video_id": "a", "outcome": "ok", "text": "words"}],
+    return _ok({"id": "cjob_1", "results": [{"video_id": "a", "outcome": "ok", "text": "words"}],
                 "next_cursor": None if last else "25"})
 
 
@@ -55,6 +55,7 @@ def test_coverage_file_matches_what_is_sent() -> None:
                "language": "en", "chunks": True}
     loads = [
         listing,
+        {"channel": "@a", "query": "q"},
         {"playlist": "PL1"},
         {"search": "q", "search_platform": "youtube", "upload_date": "week", "duration": "long",
          "sort": "views", "captions": True},
