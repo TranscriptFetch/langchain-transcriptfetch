@@ -46,7 +46,7 @@ def test_one_document_per_video() -> None:
     assert docs[0].metadata["platform"] == "youtube"  # read off the URL
     assert docs[0].id == "a"
     body = json.loads(route.calls.last.request.content)
-    assert body == {"videoIds": ["a", "b"], "mode": "auto"}
+    assert body == {"video_ids": ["a", "b"], "mode": "auto"}
 
 
 @respx.mock
@@ -86,7 +86,7 @@ def test_channel_is_listed_then_capped() -> None:
     )
     docs = _loader(channel="@example", max_videos=2).load()
     assert len(docs) == 2
-    sent = json.loads(batch.calls.last.request.content)["videoIds"]
+    sent = json.loads(batch.calls.last.request.content)["video_ids"]
     assert sent == ["https://www.youtube.com/watch?v=a", "https://www.youtube.com/watch?v=b"]
 
 

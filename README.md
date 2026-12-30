@@ -44,6 +44,38 @@ for h in hits:
     print(h.metadata["source"], h.page_content[:80])
 ```
 
+## Languages, tabs and filters
+
+```python
+TranscriptFetchLoader("https://youtu.be/aircAruvnKk", language="es")
+TranscriptFetchLoader(channel="@3blue1brown", tab="shorts", sort="popular")
+TranscriptFetchLoader(search="linear algebra", upload_date="year", duration="medium", captions=True)
+```
+
+- `language` is a caption language code such as `"es"`, or `"original"` for the spoken one. YouTube and TikTok only, so keep Instagram and file URLs out of a load that sets it. A video without that language is skipped and costs nothing.
+- For a channel: `tab` (`"videos"`, `"shorts"`, `"live"`) and `sort` (`"newest"`, `"popular"`, `"oldest"`) are YouTube only.
+- `query` searches inside a YouTube channel and loads the videos that match. Leave `tab` and `sort` unset with it.
+- `since_video_id` loads only the channel's videos newer than that one, so a later run picks up new uploads. It needs newest-first order.
+- For a YouTube search: `sort` (`"relevance"`, `"views"`), `upload_date`, `duration` and `captions=True`.
+
+## Large channels: channel jobs (beta)
+
+```python
+docs = TranscriptFetchLoader(
+    channel="@3blue1brown", max_videos=500, chunks=True,
+    use_channel_job=True, job_timeout=7200,
+).load()
+```
+
+With `use_channel_job=True` the API lists and fetches the channel as one [channel job](https://transcriptfetch.com/docs/channel-jobs?utm_source=github&utm_medium=integration&utm_campaign=langchain-transcriptfetch). The loader waits for it to end, then yields every result, so no Documents arrive before then. It is off by default.
+
+- `max_videos` still caps the load (default 25). A job takes up to 1,000 videos on Free, Basic and Pro (one job at a time), and 25,000 on Mega and Scale (two).
+- It costs what the default way costs: 1 credit per listing page and 1 per caption transcript. With `mode="auto"` (the default) a channel job can use AI transcription credits, as loading does today: 1 per started 5 minutes of audio for a video without captions. `mode="captions"` never does, and neither does `wait_for_audio=False`.
+- `job_timeout` is in seconds (default 3600). A job still running then is cancelled, and what it finished is loaded with a warning. With `continue_on_failure=False` it raises instead.
+- A job that fails also loads what it finished; one that failed with nothing raises.
+- A video gets the same Document `id` and metadata as when the channel is loaded the default way.
+- `query` cannot be used with a channel job.
+
 ## Sources
 
 Pass exactly one:
@@ -64,7 +96,7 @@ Listings are capped at `max_videos` (default 25).
 - `continue_on_failure=True` (default) logs and skips a video that fails instead of raising.
 - `api_key` and `base_url` override the environment.
 
-`lazy_load()` streams Documents as they arrive. Transcripts are fetched 50 at a time.
+`lazy_load()` streams Documents as they arrive, and `alazy_load()` / `aload()` work too. Transcripts are fetched 50 at a time.
 
 ## Billing
 

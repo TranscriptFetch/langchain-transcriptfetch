@@ -1,0 +1,30 @@
+{
+  "covers": {
+    "POST /api/v2/transcripts/batch": ["video_ids", "mode", "language", "chunks"],
+    "POST /api/v2/transcripts/channel": ["channel", "tab", "sort", "query", "since_video_id", "limit", "cursor"],
+    "POST /api/v2/transcripts/playlist": ["playlist", "limit", "cursor"],
+    "POST /api/v2/transcripts/search": ["query", "platform", "upload_date", "duration", "sort", "captions", "limit", "cursor"],
+    "GET /api/v2/transcripts/jobs/{jobId}": [],
+    "POST /api/v2/jobs/channel": ["channel", "tab", "sort", "since_video_id", "max_videos", "transcripts"],
+    "GET /api/v2/jobs/channel/{channelJobId}": ["limit", "cursor"],
+    "DELETE /api/v2/jobs/channel/{channelJobId}": []
+  },
+  "leaves_out": {
+    "POST /api/v2/transcripts/video": "videos are fetched with batch, one or many",
+    "POST /api/v2/transcripts/batch markdown": "Documents carry plain text",
+    "POST /api/v2/transcripts/search type": "channel and playlist results are not Documents",
+    "POST /api/v2/transcripts/search transcripts": "transcripts are fetched with batch, up to max_videos",
+    "POST /api/v2/jobs/channel platform": "read from the channel",
+    "POST /api/v2/jobs/channel webhook_url": "the loader waits for the job itself",
+    "GET /api/v2/jobs/channel": "a loader only follows the job it started",
+    "POST /api/v2/monitors": "monitors are ongoing watches, not a load",
+    "GET /api/v2/monitors": "monitors are ongoing watches, not a load",
+    "GET /api/v2/monitors/{monitorId}": "monitors are ongoing watches, not a load",
+    "PATCH /api/v2/monitors/{monitorId}": "monitors are ongoing watches, not a load",
+    "DELETE /api/v2/monitors/{monitorId}": "monitors are ongoing watches, not a load",
+    "GET /api/v2/monitors/{monitorId}/events": "monitors are ongoing watches, not a load",
+    "POST /api/v2/monitors/{monitorId}/check": "monitors are ongoing watches, not a load",
+    "GET /api/v2/me": "account call, not documents; the SDK has it",
+    "GET /api/v2/health": "health check, not documents; the SDK has it"
+  }
+}
